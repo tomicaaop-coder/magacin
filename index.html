@@ -13964,7 +13964,7 @@ const VR = { U: "Ulaz", I: "Izlaz", P: "Povrat", K: "Popis" };
 const parseQty = v => { let s = String(v || "").replace(/\s/g, ""); if (!s) return NaN; if (s.includes(",")) s = s.replace(/\./g, "").replace(",", "."); return Number(s); };
 
 let slusa = false;
-const APP_VERZIJA = "18.11.q";
+const APP_VERZIJA = "18.11.r";
 const S = {
   db: null, user: null, uid: null, canEdit: false, downloads: null,
   art: [], grupe: [], byId: {}, poc: { datum: null, kolicine: {} },
@@ -17000,7 +17000,9 @@ async function usklDodaj(file) {                        // druga lager lista (np
   try {
     const buf = await file.arrayBuffer(), pdf = /\.pdf$/i.test(file.name) || file.type === "application/pdf";
     const lin = pdf ? await linijeIzPdf(buf, "#uM2") : linijeIzExcel(buf);
-    const mag = parseLagerLinije(lin), keys = Object.keys(mag);
+    let mag = lagerSaRezervom(lin, pdf ? null : buf, file.name);
+    if (Object.values(mag).some(w => w.prosta)) { const pre = {}; let i = 0; for (const [k, w] of Object.entries(mag)) { let nk = k; while (S.erp.mag[nk] || pre[nk]) nk = "L" + (++i + Object.keys(S.erp.mag).length); pre[nk] = w; } mag = pre; }
+    const keys = Object.keys(mag);
     if (!keys.length) { if (m) m.textContent = "U fajlu nije pronađena lager lista."; return; }
     const poznate = new Set(S.art.filter(a => a.sifra && !a.izbacen).map(a => String(a.sifra)));
     let dodato = 0;
@@ -17030,10 +17032,11 @@ async function usklUcitaj(file, vrsta) {
       S.erp = null; renderUskl("sir"); return;
     }
     if (vrsta === "sir") { if (m) m.textContent = "Ovo je lager-lista raspoloživosti (ambalaža). Učitaj je na kartici Magacin ambalaže → Usklađivanje sa UPIS-om."; return; }
-    const mag = parseLagerLinije(lin), keys = Object.keys(mag);
+    const mag = lagerSaRezervom(lin, pdf ? null : buf, file.name), keys = Object.keys(mag);
     if (!keys.length) { if (m) m.textContent = "U fajlu nije pronađena lager lista (redovi „šifra – naziv – mera – stanje“)."; return; }
     const poznate = new Set(S.art.filter(a => a.sifra && !a.izbacen).map(a => String(a.sifra)));
     const izb = new Set(keys.filter(x => !/istek/i.test(mag[x].naziv) && Object.keys(mag[x].st).filter(s => poznate.has(s)).length >= Math.max(3, Object.keys(mag[x].st).length * 0.3)));
+    if (keys.every(x => mag[x].prosta)) { const prvi = [...izb][0] || keys[0]; izb.clear(); izb.add(prvi); }   // prosta lista: jedan list, bez duplog sabiranja
     S.sir.uvoz = null;
     S.erp = { ime: file.name, fajlovi: [file.name], datum: ($("#uD") && $("#uD").value) || today(), mag, izabrani: izb, nula: true, dodaj: true, samoRaz: true, q: "" };
     renderUskl("amb");
@@ -19620,9 +19623,34 @@ async function linijeIzPdf(buf, msgSel) {
   }
   return linije;
 }
-function linijeIzExcel(buf) {
+/* prosta lista: nema reda „1234 Magacin …“ – svaki list Excel-a (ili ceo PDF) postaje jedan „magacin“; isti listovi se ne duplaju */
+function lagerProsto(linije, ime) {
+  const st = {}; ERP_FORMAT = formatBrojeva(linije.join(" "));
+  for (const ln of linije) {
+    const tk = ln.replace(/\s+/g, " ").trim().split(" ");
+    if (!/^\d{6}$/.test(tk[0]) || tk.length < 3) continue;
+    const q = brojERP(tk[tk.length - 1]); if (isNaN(q)) continue;
+    let mi = -1; for (let i = tk.length - 2; i > 0; i--) if (MERE.test(tk[i])) { mi = i; break; }
+    const naziv = tk.slice(1, mi > 0 ? mi : tk.length - 1).join(" ");
+    const o = st[tk[0]] || (st[tk[0]] = { n: naziv, mera: mi > 0 ? tk[mi].toUpperCase() : "", q: 0 });
+    o.q = Math.round((o.q + q) * 10000) / 10000;
+  }
+  return Object.keys(st).length ? { naziv: ime, st, prosta: true } : null;
+}
+function lagerSaRezervom(lin, buf, ime) {
+  const mag = parseLagerLinije(lin); if (Object.keys(mag).length) return mag;
+  const out = {}, vid = new Set(); let n = 0;
+  const dodaj = (linije, naziv) => { const w = lagerProsto(linije, naziv); if (!w) return; const kljuc = JSON.stringify(w.st); if (vid.has(kljuc)) return; vid.add(kljuc); out["L" + (++n)] = w; };
+  if (buf) {
+    const wb = XLSX.read(buf, { type: "array" });
+    for (const sh of wb.SheetNames) dodaj(linijeIzExcel(buf, sh), "Lista " + ime.replace(/\.[^.]+$/, "") + (wb.SheetNames.length > 1 ? " – " + sh : ""));
+  } else dodaj(lin, "Lista " + ime.replace(/\.[^.]+$/, ""));
+  return out;
+}
+function linijeIzExcel(buf, samoList) {
   const wb = XLSX.read(buf, { type: "array" }), out = [];
   for (const n of wb.SheetNames) {
+    if (samoList && n !== samoList) continue;
     for (const r of XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null })) {
       const c = (r || []).filter(v => v != null && String(v).trim() !== "");
       out.push(c.map((v, i) => typeof v === "number" ? (i === 0 && Number.isInteger(v) && v < 1e6 && c.length > 2 ? String(v).padStart(6, "0") : String(v).replace(".", ",")) : String(v)).join(" "));
