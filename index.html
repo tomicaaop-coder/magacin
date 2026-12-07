@@ -13964,7 +13964,7 @@ const VR = { U: "Ulaz", I: "Izlaz", P: "Povrat", K: "Popis" };
 const parseQty = v => { let s = String(v || "").replace(/\s/g, ""); if (!s) return NaN; if (s.includes(",")) s = s.replace(/\./g, "").replace(",", "."); return Number(s); };
 
 let slusa = false;
-const APP_VERZIJA = "18.11.r";
+const APP_VERZIJA = "18.11.s";
 const S = {
   db: null, user: null, uid: null, canEdit: false, downloads: null,
   art: [], grupe: [], byId: {}, poc: { datum: null, kolicine: {} },
@@ -16630,6 +16630,7 @@ function konDocId(datum) { return "amb-" + String(datum || today()).slice(0, 7);
 function konKbBroj(kb) { const m = String(kb || "").match(/\/(\d+)\s*$/); return m ? parseInt(m[1], 10) : 0; }
 // Galenika: šifre 250xxx i proizvodi sa B3HA / Pantenol Body / Panthenol face mask / Pantenol maska
 function konGalenika(r) {
+  if (r.kat === "gal") return true; if (r.kat === "amb") return false;   // ručno prebačen red
   if (String(r.sifra || "").startsWith("250")) return true;
   const n = norm(r.naziv || "");
   return /b3ha/.test(n) || /galenika/.test(n) || /jekoderm/.test(n) || /gingival/.test(n) || /easy skin/.test(n)
@@ -16737,7 +16738,7 @@ function renderKontrola() {
       "<td>" + (r.datum ? esc(dtxt(r.datum)) : "") + '</td><td class="sif">' + esc(r.sifra || "") + "</td>" +
       '<td><select class="inp kin kodl ' + konKlasa(r.odluka) + '" data-kf="odluka">' + opcije(r.odluka) + "</select></td>" +
       '<td><input class="inp kin" data-kf="nap" value="' + esc(r.nap || "") + '" style="min-width:150px"></td>' +
-      '<td class="num" style="white-space:nowrap">' + (r.storniran ? "" : '<button class="x" data-kizm="1" title="Izmeni artikal / količinu" aria-label="Izmeni">✎</button>') + (r.virt ? "" : '<button class="x" data-kdel="1" title="Obriši red" aria-label="Obriši">×</button>') + "</td></tr>"; }).join("")
+      '<td class="num" style="white-space:nowrap">' + '<button class="x" data-kkat="1" title="' + (konGalenika(r) ? "Prebaci u Ambalažu" : "Prebaci u Galeniku") + '" aria-label="Prebaci">⇄</button>' + (r.storniran ? "" : '<button class="x" data-kizm="1" title="Izmeni artikal / količinu" aria-label="Izmeni">✎</button>') + (r.virt ? "" : '<button class="x" data-kdel="1" title="Obriši red" aria-label="Obriši">×</button>') + "</td></tr>"; }).join("")
       : '<tr class="empty-row"><td colspan="11">Nema redova za izabrani filter.</td></tr>') + "</tbody></table></div>" +
     '<p class="muted" style="font-size:12px">Svaki ulaz ambalaže sam se pojavi ovde (oznaka „novi ulaz“). Štampa QP18 etikete upisuje kontrolni broj i lot i otvara <b>nalog laboratoriji</b>. ✎ menja artikal ili količinu – izmena se knjiži i na ulazu i u stanju, uz zapis ko je izmenio.</p>';
   if (!S.downloads) $$("#" + box.id + " .dl").forEach(b => b.hidden = true);
@@ -16896,6 +16897,13 @@ async function konNalogDlg(r) {
   const t = e.target, tr = t.closest("[data-kr]"), r = tr ? konRedPoId(tr.dataset.kr) : null;
   if (r && t.closest("[data-knal]")) { konNalogDlg(r); return; }
   if (r && t.dataset.kizm) { konKorekcija(r); return; }
+  if (r && t.dataset.kkat) {
+    const u = konGalenika(r) ? "amb" : "gal", gde = u === "gal" ? "Galeniku" : "Ambalažu";
+    if (!await ask("Prebaciti u " + gde + "?", "<p><b>" + esc(r.naziv) + "</b>" + (r.kb ? ", kontrolni broj " + esc(r.kb) : "") + (r.nalog ? ", nalog laboratoriji ostaje uz red" : "") + ".</p><p class='muted'>Red i nalog se premeštaju na karticu Kontrola → " + (u === "gal" ? "Galenika" : "Ambalaža") + ". Može da se vrati istim dugmetom ⇄.</p>", "Prebaci")) return;
+    const izm = (r.izmene || []).concat([{ t: new Date().toISOString(), uid: S.uid || "anon", opis: "prebačeno u " + gde }]);
+    if (await konIzmeni(r, { kat: u, izmene: izm })) { toast("Prebačeno u " + gde + ": " + r.naziv); renderKontrola(); }
+    return;
+  }
   if (r && t.dataset.kdodeli) { if (await konIzmeni(r, { kb: konSledeciKb(r.datum) })) renderKontrola(); return; }
   if (r && t.dataset.kdel) {
     if (!await ask("Obrisati red?", "<p><b>" + esc(r.naziv) + "</b>, " + esc(r.datum ? dtxt(r.datum) : "") + (r.kb ? ", kontrolni broj " + esc(r.kb) : "") + "</p>" + (r.ent ? "<p class='muted'>Red je vezan za ulaz iz aplikacije – posle brisanja ponovo će se pojaviti kao „novi ulaz“.</p>" : ""), "Obriši", "Odustani", true)) return;
